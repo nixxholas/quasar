@@ -388,8 +388,18 @@ fn emit_single_instruction(
     writeln!(out, "pub struct {}Instruction {{", struct_name).expect("write to String");
 
     for account in &ix.accounts {
-        writeln!(out, "    pub {}: Address,", camel_to_snake(&account.name))
-            .expect("write to String");
+        let field_type = if account.optional {
+            "Option<Address>"
+        } else {
+            "Address"
+        };
+        writeln!(
+            out,
+            "    pub {}: {},",
+            camel_to_snake(&account.name),
+            field_type
+        )
+        .expect("write to String");
     }
 
     for arg in &ix.args {
@@ -422,15 +432,34 @@ fn emit_single_instruction(
     )
     .expect("write to String");
 
-    if ix.has_remaining {
+    let has_optional = ix.accounts.iter().any(|a| a.optional);
+    if has_optional || ix.has_remaining {
         out.push_str("        let mut accounts = vec![\n");
     } else {
         out.push_str("        let accounts = vec![\n");
     }
     for account in &ix.accounts {
-        writeln!(out, "            {},", account_meta_expr(account)).expect("write to String");
+        if !account.optional {
+            writeln!(out, "            {},", account_meta_expr(account)).expect("write to String");
+        }
     }
     out.push_str("        ];\n");
+    for account in &ix.accounts {
+        if account.optional {
+            let field_name = camel_to_snake(&account.name);
+            let meta_fn = if account.writable {
+                "AccountMeta::new"
+            } else {
+                "AccountMeta::new_readonly"
+            };
+            writeln!(
+                out,
+                "        if let Some(addr) = ix.{} {{ accounts.push({}(addr, {})); }}",
+                field_name, meta_fn, account.signer
+            )
+            .expect("write to String");
+        }
+    }
     if ix.has_remaining {
         out.push_str("        accounts.extend(ix.remaining_accounts);\n");
     }

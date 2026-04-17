@@ -147,6 +147,31 @@ pub fn is_signer_type(ty: &syn::Type) -> bool {
     type_base_name(ty).as_deref() == Some("Signer")
 }
 
+/// Extract the inner type from an `Option<T>` wrapper.
+/// Returns `Some(&T)` if the type is `Option<T>`, or `None` otherwise.
+pub fn extract_option_inner(ty: &syn::Type) -> Option<&syn::Type> {
+    let inner = match ty {
+        syn::Type::Reference(type_ref) => &*type_ref.elem,
+        other => other,
+    };
+    match inner {
+        syn::Type::Path(type_path) => {
+            let last = type_path.path.segments.last()?;
+            if last.ident != "Option" {
+                return None;
+            }
+            match &last.arguments {
+                syn::PathArguments::AngleBracketed(args) => match args.args.first()? {
+                    syn::GenericArgument::Type(inner_ty) => Some(inner_ty),
+                    _ => None,
+                },
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 /// Parse a discriminator value from a token string containing `discriminator =
 /// N` or `discriminator = [N, M, ...]`.
 ///
@@ -257,5 +282,45 @@ fn extract_prefix_bytes(arg: &syn::GenericArgument) -> Option<usize> {
             ..
         })) => n.base10_parse().ok(),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse_type(s: &str) -> syn::Type {
+        syn::parse_str(s).expect("failed to parse type")
+    }
+
+    #[test]
+    fn extract_option_inner_with_option() {
+        let ty = parse_type("Option<Account<Token>>");
+        let inner = extract_option_inner(&ty);
+        assert!(inner.is_some());
+        assert_eq!(type_base_name(inner.unwrap()).as_deref(), Some("Account"));
+    }
+
+    #[test]
+    fn extract_option_inner_without_option() {
+        let ty = parse_type("Account<Token>");
+        let inner = extract_option_inner(&ty);
+        assert!(inner.is_none());
+    }
+
+    #[test]
+    fn extract_option_inner_signer() {
+        let ty = parse_type("Option<Signer>");
+        let inner = extract_option_inner(&ty);
+        assert!(inner.is_some());
+        assert!(is_signer_type(inner.unwrap()));
+    }
+
+    #[test]
+    fn extract_option_inner_nested_generic() {
+        let ty = parse_type("Option<Account<Vault<'info>>>");
+        let inner = extract_option_inner(&ty);
+        assert!(inner.is_some());
+        assert_eq!(type_base_name(inner.unwrap()).as_deref(), Some("Account"));
     }
 }

@@ -757,6 +757,7 @@ fn rust_codegen_account_metas() {
                     name: "from".to_string(),
                     writable: true,
                     signer: true,
+                    optional: false,
                     pda: None,
                     address: None,
                     field_class: FieldClass::Unchecked,
@@ -768,6 +769,7 @@ fn rust_codegen_account_metas() {
                     name: "to".to_string(),
                     writable: true,
                     signer: false,
+                    optional: false,
                     pda: None,
                     address: None,
                     field_class: FieldClass::Unchecked,
@@ -779,6 +781,7 @@ fn rust_codegen_account_metas() {
                     name: "authority".to_string(),
                     writable: false,
                     signer: true,
+                    optional: false,
                     pda: None,
                     address: None,
                     field_class: FieldClass::Unchecked,
@@ -1732,6 +1735,7 @@ fn rust_codegen_pda_helpers() {
                 name: "vault".to_string(),
                 writable: true,
                 signer: false,
+                optional: false,
                 pda: Some(RawPda {
                     seeds: vec![
                         RawSeed::ByteString(b"vault".to_vec()),
@@ -1748,6 +1752,7 @@ fn rust_codegen_pda_helpers() {
                 name: "user".to_string(),
                 writable: false,
                 signer: true,
+                optional: false,
                 pda: None,
                 address: None,
                 field_class: FieldClass::Unchecked,
@@ -1803,6 +1808,7 @@ fn rust_codegen_pda_dedup() {
                 name: "vault".to_string(),
                 writable: true,
                 signer: false,
+                optional: false,
                 pda: pda.clone(),
                 address: None,
                 field_class: FieldClass::Unchecked,
@@ -1817,6 +1823,7 @@ fn rust_codegen_pda_dedup() {
                 name: "vault".to_string(),
                 writable: true,
                 signer: false,
+                optional: false,
                 pda,
                 address: None,
                 field_class: FieldClass::Unchecked,
@@ -2093,5 +2100,255 @@ fn rust_codegen_event_discriminator_no_stutter() {
     assert!(
         code.contains("ORDER_CANCELLED_EVENT_DISCRIMINATOR"),
         "{code}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Optional accounts: IDL tracks optional flag (issue #139)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn parse_optional_accounts() {
+    use quasar_idl::parser::accounts::extract_accounts_structs;
+
+    let file = parse_file(
+        r#"
+        #[derive(Accounts)]
+        pub struct Transfer<'info> {
+            pub from: Account<Token>,
+            pub to: Account<Token>,
+            pub optional_signer: Option<Signer>,
+            pub optional_account: Option<Account<Token>>,
+        }
+        "#,
+    );
+
+    let accounts = extract_accounts_structs(&file);
+    assert_eq!(accounts.len(), 1);
+    let fields = &accounts[0].fields;
+    assert_eq!(fields.len(), 4);
+
+    // Required accounts: optional = false
+    assert!(!fields[0].optional, "from should not be optional");
+    assert!(!fields[1].optional, "to should not be optional");
+
+    // Optional accounts: optional = true
+    assert!(fields[2].optional, "optional_signer should be optional");
+    assert!(fields[3].optional, "optional_account should be optional");
+
+    // Optional signer should still be detected as signer
+    assert!(fields[2].signer, "optional_signer should be a signer");
+    assert!(!fields[3].signer, "optional_account should not be a signer");
+}
+
+#[test]
+fn idl_json_optional_accounts() {
+    let mut parsed = test_program();
+    parsed.instructions.push(program::RawInstruction {
+        name: "transfer".to_string(),
+        discriminator: vec![1],
+        accounts_type_name: "Transfer".to_string(),
+        args: vec![],
+        has_remaining: false,
+    });
+    parsed.accounts_structs.push(RawAccountsStruct {
+        name: "Transfer".to_string(),
+        fields: vec![
+            RawAccountField {
+                name: "from".to_string(),
+                writable: true,
+                signer: false,
+                optional: false,
+                pda: None,
+                address: None,
+                field_class: FieldClass::Unchecked,
+                inner_type_name: None,
+                constraints: FieldConstraints::default(),
+                seed_type: None,
+            },
+            RawAccountField {
+                name: "optional_receiver".to_string(),
+                writable: true,
+                signer: false,
+                optional: true,
+                pda: None,
+                address: None,
+                field_class: FieldClass::Unchecked,
+                inner_type_name: None,
+                constraints: FieldConstraints::default(),
+                seed_type: None,
+            },
+        ],
+    });
+
+    let idl = parser::build_idl(&parsed).unwrap();
+    let json = serde_json::to_string_pretty(&idl).unwrap();
+
+    // Required account should not have "optional" in JSON (skipped when false)
+    assert!(
+        !json.contains(r#""name": "from""#) || !json.contains(r#""optional": false"#),
+        "optional: false should be skipped in JSON serialization"
+    );
+
+    // Optional account should have "optional": true
+    assert!(
+        json.contains(r#""optional": true"#),
+        "optional: true should be present in JSON: {json}"
+    );
+    assert!(
+        json.contains(r#""name": "optionalReceiver""#),
+        "optional account name should be camelCase: {json}"
+    );
+}
+
+#[test]
+fn rust_codegen_optional_accounts() {
+    let mut parsed = test_program();
+    parsed.instructions.push(program::RawInstruction {
+        name: "transfer".to_string(),
+        discriminator: vec![1],
+        accounts_type_name: "Transfer".to_string(),
+        args: vec![],
+        has_remaining: false,
+    });
+    parsed.accounts_structs.push(RawAccountsStruct {
+        name: "Transfer".to_string(),
+        fields: vec![
+            RawAccountField {
+                name: "from".to_string(),
+                writable: true,
+                signer: true,
+                optional: false,
+                pda: None,
+                address: None,
+                field_class: FieldClass::Unchecked,
+                inner_type_name: None,
+                constraints: FieldConstraints::default(),
+                seed_type: None,
+            },
+            RawAccountField {
+                name: "optional_receiver".to_string(),
+                writable: true,
+                signer: false,
+                optional: true,
+                pda: None,
+                address: None,
+                field_class: FieldClass::Unchecked,
+                inner_type_name: None,
+                constraints: FieldConstraints::default(),
+                seed_type: None,
+            },
+        ],
+    });
+    let files = build_and_generate(&parsed);
+    let code = all_content(&files);
+
+    // Required account uses plain Address
+    assert!(
+        code.contains("pub from: Address,"),
+        "required account should be Address: {code}"
+    );
+
+    // Optional account uses Option<Address>
+    assert!(
+        code.contains("pub optional_receiver: Option<Address>,"),
+        "optional account should be Option<Address>: {code}"
+    );
+
+    // Required account emits normal AccountMeta in vec
+    assert!(
+        code.contains("AccountMeta::new(ix.from, true)"),
+        "required writable+signer account should be in vec: {code}"
+    );
+
+    // Optional account emits conditional push
+    assert!(
+        code.contains("if let Some(addr) = ix.optional_receiver"),
+        "optional account should use if-let: {code}"
+    );
+    assert!(
+        code.contains("AccountMeta::new(addr,"),
+        "optional writable account should use AccountMeta::new: {code}"
+    );
+}
+
+#[test]
+fn ts_codegen_optional_accounts() {
+    use quasar_idl::codegen::typescript::{generate_ts_client, generate_ts_client_kit};
+
+    let mut parsed = test_program();
+    parsed.instructions.push(program::RawInstruction {
+        name: "transfer".to_string(),
+        discriminator: vec![1],
+        accounts_type_name: "Transfer".to_string(),
+        args: vec![],
+        has_remaining: false,
+    });
+    parsed.accounts_structs.push(RawAccountsStruct {
+        name: "Transfer".to_string(),
+        fields: vec![
+            RawAccountField {
+                name: "from".to_string(),
+                writable: true,
+                signer: true,
+                optional: false,
+                pda: None,
+                address: None,
+                field_class: FieldClass::Unchecked,
+                inner_type_name: None,
+                constraints: FieldConstraints::default(),
+                seed_type: None,
+            },
+            RawAccountField {
+                name: "optional_receiver".to_string(),
+                writable: true,
+                signer: false,
+                optional: true,
+                pda: None,
+                address: None,
+                field_class: FieldClass::Unchecked,
+                inner_type_name: None,
+                constraints: FieldConstraints::default(),
+                seed_type: None,
+            },
+        ],
+    });
+
+    let idl = parser::build_idl(&parsed).unwrap();
+
+    // --- web3.js ---
+    let web3 = generate_ts_client(&idl);
+
+    // Required account: plain field
+    assert!(
+        web3.contains("from: Address;"),
+        "required account should be Address in web3.js: {web3}"
+    );
+
+    // Optional account: optional field
+    assert!(
+        web3.contains("optionalReceiver?: Address;"),
+        "optional account should have ? in web3.js interface: {web3}"
+    );
+
+    // Optional account: conditional spread in keys
+    assert!(
+        web3.contains("...(input.optionalReceiver ? [{ pubkey: input.optionalReceiver"),
+        "optional account should use spread in web3.js keys: {web3}"
+    );
+
+    // --- kit ---
+    let kit = generate_ts_client_kit(&idl);
+
+    // Optional account: optional field
+    assert!(
+        kit.contains("optionalReceiver?: Address;"),
+        "optional account should have ? in kit interface: {kit}"
+    );
+
+    // Optional account: conditional spread in accounts
+    assert!(
+        kit.contains("...(input.optionalReceiver ? [{ address: input.optionalReceiver"),
+        "optional account should use spread in kit accounts: {kit}"
     );
 }

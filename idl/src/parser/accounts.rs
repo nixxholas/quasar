@@ -20,6 +20,7 @@ pub struct RawAccountField {
     pub name: String,
     pub writable: bool,
     pub signer: bool,
+    pub optional: bool,
     pub pda: Option<RawPda>,
     pub address: Option<String>,
     pub field_class: FieldClass,
@@ -107,7 +108,12 @@ fn has_writable_directive(attrs: &[syn::Attribute]) -> bool {
 
 fn parse_account_field(field: &syn::Field, parent: &syn::ItemStruct) -> RawAccountField {
     let name = field.ident.as_ref().unwrap().to_string();
-    let writable = helpers::is_mut_ref(&field.ty) || has_writable_directive(&field.attrs);
+
+    // Detect if account is Optional and get the effective type for other checks
+    let optional = helpers::extract_option_inner(&field.ty).is_some();
+    let effective_ty = helpers::extract_option_inner(&field.ty).unwrap_or(&field.ty);
+
+    let writable = helpers::is_mut_ref(effective_ty) || has_writable_directive(&field.attrs);
 
     // Collect sibling field names for seed reference detection
     let sibling_names: Vec<String> = match &parent.fields {
@@ -120,17 +126,18 @@ fn parse_account_field(field: &syn::Field, parent: &syn::ItemStruct) -> RawAccou
     };
 
     let (pda, seed_type) = parse_pda_from_attrs(&field.attrs, &sibling_names);
-    let address = detect_known_address(&field.ty);
+    let address = detect_known_address(effective_ty);
 
-    let signer = helpers::is_signer_type(&field.ty);
+    let signer = helpers::is_signer_type(effective_ty);
 
-    let (field_class, inner_type_name) = constraints::classify_field_type(&field.ty);
+    let (field_class, inner_type_name) = constraints::classify_field_type(effective_ty);
     let constraints = constraints::parse_field_constraints(&field.attrs);
 
     RawAccountField {
         name,
         writable,
         signer,
+        optional,
         pda,
         address,
         field_class,
@@ -459,6 +466,7 @@ fn to_idl_account_item(
         name: helpers::to_camel_case(&field.name),
         writable: field.writable,
         signer: field.signer,
+        optional: field.optional,
         pda,
         address: field.address.clone(),
     }
